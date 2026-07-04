@@ -1,0 +1,19 @@
+{
+  "name": "sync-engine-toy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A tiny local-first sync engine, built from scratch to learn how they work.",
+  "scripts": {
+    "server": "node server/index.ts",
+    "device": "node client/device.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fastify": "^5.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0"
+  }
+}
