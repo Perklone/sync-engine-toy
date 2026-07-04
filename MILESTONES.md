@@ -166,7 +166,7 @@ a **timestamp** — clocks between devices disagree. (Details when we get there.
 
 ---
 
-## Milestone 4 — Append-only message log ⟵ CURRENT
+## Milestone 4 — Append-only message log ✅
 
 **The idea:** every conflict in M3 came from two writers mutating **one row**.
 Append-only changes the data *shape*: messages are only ever **created**, never

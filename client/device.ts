@@ -73,17 +73,24 @@ async function main() {
         break;
       }
     case "push": {
-      const pendingProject = db.prepare('SELECT id, name FROM projects WHERE state = ?').all('pending');
+      const pendingProjects = db.prepare('SELECT id, name FROM projects WHERE state = ?').all('pending');
+      const pendingMessages = db.prepare('SELECT id, project_id, content, created_at FROM messages WHERE state = ?').all('pending');
+
       const res = await fetch(`${SERVER}/push`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ projects: pendingProject })
+        body: JSON.stringify({ projects: pendingProjects, messages: pendingMessages })
       })
 
       if (res.ok) {
-        pendingProject.forEach((project) => {
+        pendingProjects.forEach((project) => {
           const update = db.prepare('UPDATE projects SET state = ? WHERE id = ?')
           update.run('confirmed', project.id)
+        })
+
+        pendingMessages.forEach((messages) => {
+          const update = db.prepare('UPDATE messages SET state = ? WHERE id = ?')
+          update.run('confirmed', messages.id)
         })
       }
 
@@ -103,6 +110,11 @@ async function main() {
         insert.run(project.id, project.name, 'confirmed', project.name, 'confirmed')
       })
 
+      body.messages.forEach((message) => {
+        const insert = db.prepare('INSERT OR IGNORE INTO messages (id, project_id, content, state, created_at) VALUES (?, ?, ?, ?, ?)');
+        insert.run(message.id, message.project_id, message.content, 'confirmed', message.created_at)
+      })
+
       const update = db.prepare('UPDATE cursor SET position = ? WHERE id = 1')
       update.run(body.cursor)
       break;
@@ -114,7 +126,16 @@ async function main() {
     }
     case "send-message": {
       const insert = db.prepare('INSERT INTO messages (id, project_id,content,state, created_at) VALUES (?, ?, ?, ?, ?)');
-      insert.run(crypto.randomUUID(),args[0], args[1], 'pending', Date.now());
+      const skew = Number(process.env.CLOCK_SKEW_MS ?? 0);
+      const created_at = Date.now() + skew;
+      insert.run(crypto.randomUUID(),args[0], args[1], 'pending', created_at);
+      break;
+    }
+    case "log": {
+      const logs = db.prepare('SELECT * FROM messages WHERE project_id = ? ORDER BY created_at').all(args[0]);
+      logs.forEach((log) => {
+        console.log(`${log.content} - ${log.created_at}`);
+      })
       break;
     }
     default:

@@ -5,15 +5,8 @@ Distilled concepts and real-system references live in `LESSONS.md`.
 
 ## Current status
 
-- **On:** Milestone 4 — Append-only message log (in progress).
-  - Done: `messages` table (client-minted UUID id, project_id FK, content, state,
-    created_at) + `send-message` (mints id + `Date.now()`, `pending`). Check 1 ✅.
-  - Next: (a) make `created_at` an `INTEGER` (currently TEXT storing a float-string);
-    (b) decide Q4 — reuse projects `version`/cursor or give messages their own;
-    (c) wire message push/pull (plain `INSERT OR IGNORE` — no upsert/LWW); (d) build
-    the `log <project-id>` view ordered by `created_at`.
-  - Then the loaded nasty scenario: give B a slow clock, watch the log mis-order
-    (append-only saved the data, not the ordering).
+- **All four milestones done.** 🎉 Optional concurrency side-quest bookmarked below.
+- **Done:** Milestone 4 — Append-only message log (2026-07-04).
 - **Done:** Milestone 3 — Last-write-wins (lost update) (2026-07-04).
 - **Done:** Milestone 2 — Pull with a sync cursor (2026-07-04).
 - **Done:** Milestone 1 — Optimistic local write (2026-07-03).
@@ -23,7 +16,7 @@ Distilled concepts and real-system references live in `LESSONS.md`.
 - [x] **1. Optimistic local write**
 - [x] **2. Pull with a sync cursor**
 - [x] **3. Last-write-wins (lost update)**
-- [ ] **4. Append-only message log**
+- [x] **4. Append-only message log**
 
 ## Side-quests (bookmarked)
 
@@ -152,3 +145,43 @@ instead of silently dropping one; **CRDTs** for lossless deterministic merge; or
 **server-assigned total order** at a single serialization point (Replicache /
 Linear) so client clocks don't matter and the losing client is *told* via pull. If
 losing edits is unacceptable, LWW is the wrong tool — you need detection + merge.
+
+---
+
+## Milestone 4 — Append-only message log ✅ (2026-07-04)
+
+**What I built:** a `messages` table (client-minted UUID, project_id FK, content,
+`created_at` epoch-ms, `state` client-side) and a server-wide **shared version
+counter** (`sync_version`, bumped via `UPDATE … RETURNING value`) so projects and
+messages draw from one ordered sequence — Option A (one merged log, one cursor).
+`send-message`, message push/pull (plain `INSERT OR IGNORE`, no upsert/LWW), and a
+`log <project-id>` view ordered by `created_at`. Verified: two devices posting
+concurrently → all messages survive on server + both clients with distinct versions.
+
+**What I learned (the ahas):**
+
+1. **Append-only makes conflicts structurally impossible.** Each message is a
+   distinct immutable row with its own id — there's no shared cell to fight over, so
+   two concurrent sends produce two rows, both kept. No upsert, no LWW, nothing lost.
+   Reused push/pull/cursor/idempotent-apply almost verbatim: pick the right data
+   *shape* and the hard problem evaporates. See [[L10]] — edits stay append-only by
+   modeling them as new events, not mutations.
+2. **Append-only protects the *set* of events, not their *order*.** The moment you
+   sort the log by a wall-clock `created_at`, you re-import M3's clock skew — a
+   device with a slow clock stamps its messages in the past, and they sort earlier
+   than they happened.
+3. **Consistent ≠ correct.** Both replicas agree on the (wrong) order — deterministic
+   sort — so it *looks* fine, but the agreed timeline is a lie about causality. The
+   scary bugs are the consistent-but-wrong ones.
+4. **I already hold a skew-free order — but it's the wrong one.** The server-assigned
+   `version` is monotonic and clock-independent, but it's *sync-order*, not
+   *authoring-order* (a message written first but synced later gets a higher
+   version). Choosing an ordering key is a design decision with the same
+   intent-vs-arrival tension as M3.
+
+**How real systems do it:** don't order a distributed log by wall clock. **Lamport
+timestamps** give a total order consistent with causality (no synchronized clocks).
+**Hybrid Logical Clocks (HLC)** combine physical time + a logical counter, so
+timestamps stay human-readable *and* respect causality (CockroachDB). **Vector
+clocks** detect concurrency. The move: derive order from causality, not from
+untrusted clocks.

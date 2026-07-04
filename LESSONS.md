@@ -81,6 +81,43 @@ backwards). LWW trades data loss for simplicity. If loss is unacceptable you nee
 conflict *detection* (version vectors) + a *merge* policy (CRDT or human), or a
 server-assigned total order.
 
+### L10 — Edits without upsert: append events, don't mutate `[M4]`
+Supporting edits does **not** force upsert/LWW back — that only happens if you
+model an edit as *mutating the row in place* (→ straight back to M3: a shared cell,
+lost updates, clock skew). The append-only alternative: an edit is a **new appended
+record** referencing the original, and the current value is **derived by folding
+the log** ("latest edit for X wins"). Sync stays plain `INSERT OR IGNORE` and
+conflict-free; the "which edit wins" decision moves from **write-time** (annihilate
+the loser) to **read-time** (fold with *full information* — LWW / keep-both /
+merge), and **nothing is ever destroyed**. This is **event sourcing** — how Git
+(commits append-only, "current" derived), CRDTs (an op-log you fold), and
+collaborative editors work.
+
+The architectural fork (relevant to the work project):
+
+| | mutable rows | event log (append-only) |
+|---|---|---|
+| sync | upsert + conflict resolution on the wire | plain append, conflict-free |
+| reads | trivial (row *is* the state) | fold the log to derive state |
+| conflicts | resolved by **losing data** | resolved at read time, **losing nothing** |
+| cost | easy to start | more read-side machinery |
+
+"Append-only can't do edits" is false — it represents an edit as *more history*
+instead of *overwriting history*. Upsert only returns if you opt out of that.
+
+### L11 — Append-only protects the *set*, not the *order* `[M4]`
+Append-only guarantees no event is lost — but says nothing about **order**. Sort
+the log by a wall-clock `created_at` and you re-import M3's clock skew: a
+slow-clocked device stamps its events in the past, so they sort *earlier* than they
+happened. The subtle trap: this is **consistent** (every replica agrees, via a
+deterministic sort) but **incorrect** (the agreed order contradicts causality) —
+**consistent ≠ correct**, and consistent-but-wrong is the scariest kind of bug. A
+server-assigned monotonic `version` *is* skew-free, but it encodes **sync order**,
+not **authoring order** (write first, sync later → higher version). To order by
+authoring/causal intent without trusting wall clocks: **logical clocks** — Lamport
+(causal total order), **Hybrid Logical Clocks** (human-readable *and* causal;
+CockroachDB), vector clocks (detect concurrency).
+
 ---
 
 ## How real systems solve these
